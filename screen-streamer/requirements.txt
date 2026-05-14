@@ -1,0 +1,6 @@
+fastapi
+uvicorn
+pillow
+livekit
+livekit-api
+pydantic

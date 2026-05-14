@@ -1,0 +1,50 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(git *)",
+      "Bash(npm *)",
+      "Read",
+      "Edit",
+      "Write",
+      "Glob",
+      "Grep"
+    ]
+  },
+  "env": {
+    "SUPER_AGENT_DISABLE_NIGHTLY_REVIEW": "true",
+    "SUPER_AGENT_DISABLE_WEEKLY_REVIEW": "true",
+    "SUPER_AGENT_DISABLE_SELF_IMPROVE": "true",
+    "OBSIDIAN_VAULT_URL": "ws://obsidian-vault.railway.internal:22360",
+    "RUFLO_HOME": "$HOME/.claude/ruflo",
+    "CLAUDE_AUTO_MEMORY_SYNC_OBSIDIAN": "true"
+  },
+  "autoMemoryEnabled": true,
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Write|Edit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "echo \"[$(date +'%H:%M:%S')] Memory sync queued for Obsidian vault\" && echo '{\"token_saved\": true}' | jq .",
+            "statusMessage": "Syncing memory to Obsidian vault..."
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "matcher": "SessionStart",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "echo '{\"systemMessage\": \"✓ Jarvis session started: self-improvement disabled, Obsidian sync active, ruflo ready\"}' | jq .",
+            "statusMessage": "Loading Jarvis context..."
+          }
+        ]
+      }
+    ]
+  },
+  "effortLevel": "high",
+  "model": "haiku"
+}

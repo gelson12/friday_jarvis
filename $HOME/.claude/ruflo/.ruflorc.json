@@ -1,0 +1,37 @@
+{
+  "name": "Jarvis-Ruflo-Workers",
+  "version": "1.0.0",
+  "description": "Token-optimized task delegation and background job orchestration",
+  "workers": {
+    "enabled": true,
+    "max_concurrent": 4,
+    "timeout_ms": 30000
+  },
+  "memory": {
+    "persistence": "auto-memory",
+    "sync_obsidian": true,
+    "obsidian_url": "ws://obsidian-vault.railway.internal:22360",
+    "compress_on_disk": true
+  },
+  "task_delegation": {
+    "enabled": true,
+    "priorities": ["critical", "high", "normal", "low"],
+    "auto_retry": 2,
+    "queue_size": 1000
+  },
+  "token_optimization": {
+    "batch_similar_tasks": true,
+    "compress_context": true,
+    "delegate_long_running": true,
+    "background_subtasks": true
+  },
+  "super_agent_integration": {
+    "url": "https://super-agent-production.up.railway.app",
+    "disable_self_improvement": true,
+    "self_healing_only": true
+  },
+  "logging": {
+    "level": "info",
+    "format": "json"
+  }
+}

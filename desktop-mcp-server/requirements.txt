@@ -1,0 +1,10 @@
+mcp[server]
+msal
+mss
+pillow
+pygetwindow
+pyautogui
+psutil
+python-dotenv
+fastapi
+starlette
