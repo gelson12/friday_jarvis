@@ -1,0 +1,5 @@
+﻿[build]
+dockerfile = "Dockerfile.obsidian"
+
+[deploy]
+startCommand = "node obsidian-web-server.js"
