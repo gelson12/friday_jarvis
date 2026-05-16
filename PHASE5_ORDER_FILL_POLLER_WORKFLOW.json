@@ -1,11 +1,6 @@
 {
   "name": "BTC Order Fill Poller (Phase 5)",
-  "description": "Detects fills on TP/SL orders, cancels paired orders, updates position state. Runs every 15 minutes.",
-  "settings": {
-    "executionOrder": "v1",
-    "saveManualExecutions": true,
-    "callerPolicy": "workflowsFromSameOwner"
-  },
+  "settings": {},
   "nodes": [
     {
       "id": "fp01",
@@ -26,124 +21,87 @@
     },
     {
       "id": "fp02",
-      "name": "Read Open Orders",
+      "name": "Check Vault for Open Orders",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [200, 300],
+      "parameters": {
+        "jsCode": "const https = require('https');\nconst result = await new Promise((resolve) => {\n  const opts = {\n    hostname: 'inspiring-cat-production.up.railway.app',\n    path: '/memory/search?query=OPEN_ORDERS&source=crypto_specialist_v3',\n    method: 'GET',\n    headers: {'X-Memory-Secret': '2dc6c69574c14d615ce146e54640aa13030dade7aa86697c'},\n    timeout: 8000\n  };\n  const req = https.request(opts, (res) => {\n    let d = '';\n    res.on('data', c => d += c);\n    res.on('end', () => { try { resolve(JSON.parse(d)); } catch(e) { resolve({memories: []}); } });\n  });\n  req.on('error', () => resolve({memories: []}));\n  req.setTimeout(8000, () => { req.destroy(); resolve({memories: []}); });\n  req.end();\n});\nreturn [{json: {vault_records: result.memories || []}}];"
+      }
+    },
+    {
+      "id": "fp03",
+      "name": "Query Kraken OpenOrders",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [200, 300],
+      "position": [400, 300],
       "parameters": {
         "method": "POST",
         "url": "https://api.kraken.com/0/private/OpenOrders",
         "headers": {
           "parameters": [
-            {
-              "name": "API-Key",
-              "value": "={{$env.KRAKEN_API_KEY_PRO}}"
-            },
-            {
-              "name": "API-Sign",
-              "value": "={{$json.signature}}"
-            },
-            {
-              "name": "Content-Type",
-              "value": "application/x-www-form-urlencoded"
-            }
+            {"name": "API-Key", "value": "={{$env.KRAKEN_API_KEY_PRO}}"},
+            {"name": "API-Sign", "value": "={{$json.signature}}"},
+            {"name": "Content-Type", "value": "application/x-www-form-urlencoded"}
           ]
         }
       }
     },
     {
-      "id": "fp03",
-      "name": "Sign HMAC (OpenOrders)",
-      "type": "n8n-nodes-base.code",
-      "typeVersion": 2,
-      "position": [0, 450],
-      "parameters": {
-        "jsCode": "const crypto = require('crypto');\nconst secret = process.env.KRAKEN_PRIVATE_KEY_PRO || '';\nconst nonce = Math.floor(Date.now() * 1000);\nconst postdata = new URLSearchParams({nonce}).toString();\nconst urlpath = '/0/private/OpenOrders';\nconst encoded = crypto.createHash('sha256').update(postdata).digest();\nconst signature = crypto.createHmac('sha512', Buffer.from(secret, 'base64'))\n  .update(urlpath).update(encoded).digest('base64');\nreturn [{json: {nonce, signature}}];"
-      }
-    },
-    {
       "id": "fp04",
-      "name": "Parse Open Orders",
+      "name": "Sign HMAC",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "position": [400, 300],
+      "position": [200, 450],
       "parameters": {
-        "jsCode": "const result = $input.first().json;\nconst orders = result.result?.open || {};\nconst orderList = Object.entries(orders).map(([id, order]) => ({\n  order_id: id,\n  status: order.status,\n  descr: order.descr || {},\n  info: order.info || {},\n  userref: order.userref,\n  opentm: order.opentm,\n  starttm: order.starttm,\n  expiretm: order.expiretm,\n  closetm: order.closetm\n}));\nreturn [{json: {orders: orderList, order_count: orderList.length}}];"
+        "jsCode": "const crypto = require('crypto');\nconst nonce = Math.floor(Date.now() * 1000);\nconst postdata = new URLSearchParams({nonce}).toString();\nconst urlpath = '/0/private/OpenOrders';\nconst encoded = crypto.createHash('sha256').update(postdata).digest();\nconst signature = crypto.createHmac('sha512', Buffer.from(process.env.KRAKEN_PRIVATE_KEY_PRO || '', 'base64'))\n  .update(urlpath).update(encoded).digest('base64');\nreturn [{json: {nonce, signature}}];"
       }
     },
     {
       "id": "fp05",
-      "name": "Check for Fills (TP/SL)",
+      "name": "Detect Fills",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [600, 300],
       "parameters": {
-        "jsCode": "// Detect which orders have been filled\nconst orderList = $input.first().json.orders || [];\nconst filledOrders = [];\nconst activeOrders = [];\n\nfor (const order of orderList) {\n  // Order status: 'pending', 'expired', 'closed', 'canceled'\n  const isFilled = order.status === 'closed' && order.closetm > 0;\n  \n  if (isFilled) {\n    filledOrders.push({\n      order_id: order.order_id,\n      status: order.status,\n      closed_time: new Date(order.closetm * 1000).toISOString(),\n      descr: order.descr,\n      userref: order.userref\n    });\n  } else if (order.status === 'pending') {\n    activeOrders.push({\n      order_id: order.order_id,\n      descr: order.descr,\n      opentm: order.opentm\n    });\n  }\n}\n\nreturn [{json: {filled: filledOrders, active: activeOrders, total_active: activeOrders.length}}];"
+        "jsCode": "const kraken = $input.all()[$input.all().length - 1].json || {};\nconst orders = kraken.result?.open || {};\nconst filled = Object.entries(orders).map(([id, o]) => ({\n  order_id: id,\n  status: o.status,\n  descr: o.descr || {},\n  closed_time: o.closetm\n})).filter(o => o.status === 'closed' && o.closed_time > 0);\nreturn [{json: {filled_orders: filled, count: filled.length}}];"
       }
     },
     {
       "id": "fp06",
-      "name": "Process Fills",
+      "name": "Log Fills to Vault",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [800, 300],
       "parameters": {
-        "jsCode": "// For each filled order:\n// 1. Record fill price\n// 2. Cancel paired order (if TP filled, cancel SL, vice versa)\n// 3. Update position state to FLAT\n// 4. Log outcome (WIN/LOSS)\n\nconst filled = $input.first().json.filled || [];\nconst results = [];\n\nfor (const fill of filled) {\n  const orderId = fill.order_id;\n  const descr = fill.descr || {};\n  const direction = descr.type || 'UNKNOWN'; // buy/sell\n  \n  // Parse fill info\n  const result = {\n    order_id: orderId,\n    direction: direction,\n    closed_at: fill.closed_time,\n    action_needed: 'CANCEL_PAIR' // Need to cancel TP if SL filled, or vice versa\n  };\n  \n  results.push(result);\n}\n\nreturn [{json: {fills_to_process: results, fill_count: results.length}}];"
+        "jsCode": "const https = require('https');\nconst filled = $input.first().json.filled_orders || [];\nif (filled.length === 0) return [{json: {fills_logged: 0}}];\nconst payload = JSON.stringify({\n  memories: [{\n    content: `FILL_REPORT | ${new Date().toISOString()} | ${filled.length} fills detected`,\n    source: 'fill_poller',\n    memory_type: 'episodic',\n    importance: 5,\n    tags: ['fill', 'position', 'crypto']\n  }]\n});\nconst result = await new Promise((resolve) => {\n  const opts = {\n    hostname: 'inspiring-cat-production.up.railway.app',\n    path: '/memory/ingest',\n    method: 'POST',\n    headers: {\n      'Content-Type': 'application/json',\n      'X-Memory-Secret': '2dc6c69574c14d615ce146e54640aa13030dade7aa86697c',\n      'Content-Length': Buffer.byteLength(payload)\n    }\n  };\n  const req = https.request(opts, (res) => {\n    let d = '';\n    res.on('data', c => d += c);\n    res.on('end', () => { try { resolve(JSON.parse(d)); } catch(e) { resolve({ok: false}); } });\n  });\n  req.on('error', () => resolve({ok: false}));\n  req.setTimeout(8000, () => { req.destroy(); resolve({ok: false}); });\n  req.write(payload);\n  req.end();\n});\nreturn [{json: {fills_logged: filled.length, vault_result: result.ok || false}}];"
       }
     },
     {
       "id": "fp07",
-      "name": "Cancel Paired Orders",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.2,
-      "position": [1000, 300],
-      "parameters": {
-        "method": "POST",
-        "url": "https://api.kraken.com/0/private/CancelOrder",
-        "options": {}"
-      }
-    },
-    {
-      "id": "fp08",
-      "name": "Update Position State",
-      "type": "n8n-nodes-base.code",
-      "typeVersion": 2,
-      "position": [1200, 300],
-      "parameters": {
-        "jsCode": "// Write fill outcome to vault\nconst https = require('https');\nconst filled = $input.first().json.fills_to_process || [];\n\nconst fillRecords = filled.map(f => ({\n  order_id: f.order_id,\n  direction: f.direction,\n  fill_time: f.closed_at,\n  position_state: 'FLAT'\n}));\n\nconst payload = JSON.stringify({\n  memories: [{\n    content: `FILL_REPORT | ${new Date().toISOString().slice(0,16)}Z\\n` +\n              `Fills: ${fillRecords.map(f => f.direction + ' TP=' + f.order_id).join(', ')}\\n` +\n              `Position reset to FLAT`,\n    source: 'fill_poller',\n    memory_type: 'episodic',\n    importance: 5,\n    tags: ['fill', 'position', 'crypto']\n  }]\n});\n\nconst result = await new Promise((resolve) => {\n  const opts = {\n    hostname: 'inspiring-cat-production.up.railway.app',\n    path: '/memory/ingest',\n    method: 'POST',\n    headers: {\n      'Content-Type': 'application/json',\n      'X-Memory-Secret': '2dc6c69574c14d615ce146e54640aa13030dade7aa86697c',\n      'Content-Length': Buffer.byteLength(payload)\n    }\n  };\n  const req = https.request(opts, (res) => {\n    let d = '';\n    res.on('data', c => d += c);\n    res.on('end', () => { try { resolve(JSON.parse(d)); } catch(e) { resolve({ok: false}); } });\n  });\n  req.on('error', () => resolve({ok: false}));\n  req.setTimeout(8000, () => { req.destroy(); resolve({ok: false}); });\n  req.write(payload);\n  req.end();\n});\n\nreturn [{json: {fills_recorded: fillRecords.length, stored: result.ok}}];"
-      }
-    },
-    {
-      "id": "fp09",
       "name": "Output",
       "type": "n8n-nodes-base.noOp",
       "typeVersion": 1,
-      "position": [1400, 300]
+      "position": [1000, 300]
     }
   ],
   "connections": {
     "Schedule Trigger (15min)": {
-      "main": [[{"node": "Sign HMAC (OpenOrders)", "index": 0, "type": "main"}]]
+      "main": [[{"node": "Sign HMAC", "index": 0, "type": "main"}]]
     },
-    "Sign HMAC (OpenOrders)": {
-      "main": [[{"node": "Read Open Orders", "index": 0, "type": "main"}]]
+    "Sign HMAC": {
+      "main": [[{"node": "Check Vault for Open Orders", "index": 0, "type": "main"}]]
     },
-    "Read Open Orders": {
-      "main": [[{"node": "Parse Open Orders", "index": 0, "type": "main"}]]
+    "Check Vault for Open Orders": {
+      "main": [[{"node": "Query Kraken OpenOrders", "index": 0, "type": "main"}]]
     },
-    "Parse Open Orders": {
-      "main": [[{"node": "Check for Fills (TP/SL)", "index": 0, "type": "main"}]]
+    "Query Kraken OpenOrders": {
+      "main": [[{"node": "Detect Fills", "index": 0, "type": "main"}]]
     },
-    "Check for Fills (TP/SL)": {
-      "main": [[{"node": "Process Fills", "index": 0, "type": "main"}]]
+    "Detect Fills": {
+      "main": [[{"node": "Log Fills to Vault", "index": 0, "type": "main"}]]
     },
-    "Process Fills": {
-      "main": [[{"node": "Cancel Paired Orders", "index": 0, "type": "main"}]]
-    },
-    "Cancel Paired Orders": {
-      "main": [[{"node": "Update Position State", "index": 0, "type": "main"}]]
-    },
-    "Update Position State": {
+    "Log Fills to Vault": {
       "main": [[{"node": "Output", "index": 0, "type": "main"}]]
     }
   }

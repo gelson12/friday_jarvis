@@ -1,0 +1,25 @@
+[build]
+dockerfile = "Dockerfile.ruflo"
+
+[deploy]
+numReplicas = 1
+startCommand = "npm start"
+restartPolicyType = "unless_stopped"
+restartPolicyMaxRetries = 5
+
+[env]
+PORT = "3000"
+NODE_ENV = "production"
+LOG_LEVEL = "info"
+
+[[services]]
+name = "ruflo-orchestration"
+dockerfile = "Dockerfile.ruflo"
+port = 3000
+
+[services.env]
+PORT = "3000"
+NODE_ENV = "production"
+RUFLO_MODE = "server"
+AGENT_POOL_SIZE = "60"
+MAX_CONCURRENT_TASKS = "100"

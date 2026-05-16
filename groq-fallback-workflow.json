@@ -1,0 +1,209 @@
+{
+  "name": "Claude → Groq Fallback Pipeline",
+  "description": "Fast fallback to Groq when Claude API times out, rate limits, or fails. Sub-500ms latency, 90% cheaper.",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {},
+      "name": "Start",
+      "type": "n8n-nodes-base.start",
+      "typeVersion": 1,
+      "position": [50, 300]
+    },
+    {
+      "parameters": {
+        "content": "# Claude → Groq Fallback Workflow\n\nTriggers when:\n- Claude API timeout (>30s)\n- Claude rate limit (429)\n- Claude error response\n\nFallback to Groq:\n- Model: llama-3.3-70b-specdec\n- Timeout: 1.5s\n- Cost: 90% cheaper than Claude\n- Output format: {signal, confidence, reasoning}",
+        "height": 250,
+        "width": 300
+      },
+      "name": "Instructions",
+      "type": "n8n-nodes-base.note",
+      "typeVersion": 1,
+      "position": [350, 100]
+    },
+    {
+      "parameters": {
+        "functionCode": "// Simulate market context input\nreturn {\n  market_context: {\n    symbol: \"BTC/USD\",\n    price: 45230.50,\n    \"24h_change\": 2.3,\n    volume: 1250000000,\n    rsi: 65,\n    macd: \"bullish\",\n    moving_avg_200: 44100,\n    timestamp: new Date().toISOString(),\n    analysis_request: \"Quick signal for BTC based on current RSI and MA crossover\"\n  }\n};"
+      },
+      "name": "Market Context",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [50, 500]
+    },
+    {
+      "parameters": {
+        "url": "https://api.anthropic.com/v1/messages",
+        "method": "POST",
+        "headers": {
+          "x-api-key": "={{ $env.ANTHROPIC_API_KEY }}",
+          "anthropic-version": "2023-06-01"
+        },
+        "requestBody": "json",
+        "jsonBody": {
+          "model": "claude-3-5-sonnet-20241022",
+          "max_tokens": 1024,
+          "system": "You are a financial signal analyzer. Respond with JSON only: {\"signal\": \"BUY\"|\"SELL\"|\"HOLD\", \"confidence\": 0-100, \"reasoning\": \"<brief>\", \"indicators\": \"<key indicators>\"}",
+          "messages": [
+            {
+              "role": "user",
+              "content": "{{ $json.market_context | json }}"
+            }
+          ]
+        },
+        "timeout": 30,
+        "onError": "continueErrorHandling"
+      },
+      "name": "Try Claude Anthropic",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [250, 500]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "boolean": [
+            {
+              "value1": "={{ $json.error || $execution.lastNodeExecutionData?.error }}",
+              "operation": "exists"
+            }
+          ]
+        }
+      },
+      "name": "Claude Failed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [450, 500]
+    },
+    {
+      "parameters": {
+        "url": "https://api.groq.com/openai/v1/chat/completions",
+        "method": "POST",
+        "headers": {
+          "Authorization": "Bearer {{ $env.GROQ_API_KEY }}",
+          "Content-Type": "application/json"
+        },
+        "requestBody": "json",
+        "jsonBody": {
+          "model": "llama-3.3-70b-specdec",
+          "messages": [
+            {
+              "role": "system",
+              "content": "Fast financial signal analyzer. JSON only: {\"signal\": \"BUY\"|\"SELL\"|\"HOLD\", \"confidence\": 0-100, \"reasoning\": \"<brief>\", \"source\": \"groq_fallback\"}"
+            },
+            {
+              "role": "user",
+              "content": "{{ $json.market_context | json }}"
+            }
+          ],
+          "temperature": 0.1,
+          "max_tokens": 512,
+          "top_p": 0.9
+        },
+        "timeout": 1500,
+        "onError": "continueErrorHandling"
+      },
+      "name": "Groq Fallback Signal",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [650, 700]
+    },
+    {
+      "parameters": {
+        "functionCode": "const source = $execution.lastNodeExecutionData?.node?.name || 'unknown';\nconst rawResponse = $json.choices?.[0]?.message?.content;\n\nlet signal = {\n  signal: 'HOLD',\n  confidence: 0,\n  reasoning: 'Failed to parse response',\n  source: 'error'\n};\n\nif (rawResponse) {\n  try {\n    signal = JSON.parse(rawResponse);\n  } catch (e) {\n    signal.error = `Parse error: ${e.message}`;\n  }\n}\n\n// Validate signal\nconst validSignals = ['BUY', 'SELL', 'HOLD'];\nif (!validSignals.includes(signal.signal)) {\n  signal.signal = 'HOLD';\n}\n\nsignal.confidence = Math.max(0, Math.min(100, parseInt(signal.confidence) || 0));\n\n// Add metadata\nreturn {\n  ...signal,\n  source: 'groq_fallback',\n  model: 'llama-3.3-70b-specdec',\n  fallback: true,\n  timestamp: new Date().toISOString(),\n  latency_ms: $json.usage?.total_tokens ? 'see_raw_response' : 'error',\n  tokens_used: $json.usage?.total_tokens || 0,\n  cost_usd: (($json.usage?.total_tokens || 0) / 1000000) * 0.00015\n};"
+      },
+      "name": "Parse Groq Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [850, 700]
+    },
+    {
+      "parameters": {
+        "functionCode": "// Handle case when both Claude and Groq fail\nconst claudeError = $execution.nodeExecutionData['Try Claude Anthropic']?.error;\nconst groqError = $execution.lastNodeExecutionData?.error;\n\nlet fallback = {\n  signal: 'HOLD',\n  confidence: 0,\n  reasoning: 'Both Claude and Groq unavailable, returning safe hold signal',\n  source: 'fallback_error',\n  timestamp: new Date().toISOString()\n};\n\nif (groqError) {\n  fallback.error_details = groqError.toString();\n  \n  // Check for specific error types\n  if (groqError.status === 429) {\n    fallback.reasoning = 'Groq rate limit hit, please retry after 60s';\n    fallback.retry_after_seconds = 60;\n  } else if (groqError.status >= 500) {\n    fallback.reasoning = 'Groq API temporary outage';\n    fallback.retry_after_seconds = 30;\n  } else if (groqError.status === 401) {\n    fallback.reasoning = 'Groq API key invalid or expired';\n    fallback.requires_admin_attention = true;\n  } else if (groqError.message?.includes('timeout')) {\n    fallback.reasoning = 'Both Claude and Groq timed out';\n    fallback.retry_after_seconds = 10;\n  }\n}\n\nreturn fallback;"
+      },
+      "name": "Both Failed Handler",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [650, 900]
+    },
+    {
+      "parameters": {
+        "responseCode": 200,
+        "responseData": "={{ $json }}"
+      },
+      "name": "Return Result",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [1050, 600]
+    }
+  ],
+  "connections": {
+    "Start": [
+      {
+        "node": "Market Context",
+        "type": "main",
+        "index": 0
+      }
+    ],
+    "Market Context": [
+      {
+        "node": "Try Claude Anthropic",
+        "type": "main",
+        "index": 0
+      }
+    ],
+    "Try Claude Anthropic": [
+      {
+        "node": "Claude Failed?",
+        "type": "main",
+        "index": 0
+      }
+    ],
+    "Claude Failed?": [
+      {
+        "node": "Return Result",
+        "type": "main",
+        "index": 0
+      },
+      {
+        "node": "Groq Fallback Signal",
+        "type": "main",
+        "index": 1
+      }
+    ],
+    "Groq Fallback Signal": [
+      {
+        "node": "Parse Groq Response",
+        "type": "main",
+        "index": 0
+      },
+      {
+        "node": "Both Failed Handler",
+        "type": "main",
+        "index": 1
+      }
+    ],
+    "Parse Groq Response": [
+      {
+        "node": "Return Result",
+        "type": "main",
+        "index": 0
+      }
+    ],
+    "Both Failed Handler": [
+      {
+        "node": "Return Result",
+        "type": "main",
+        "index": 0
+      }
+    ]
+  },
+  "pinData": {
+    "Instructions": [
+      {
+        "json": {
+          "description": "This workflow implements Claude → Groq fallback for crypto trading signals"
+        }
+      }
+    ]
+  }
+}

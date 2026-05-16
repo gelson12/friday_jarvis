@@ -1,0 +1,78 @@
+{
+  "name": "Execute Trade with Risk Management",
+  "description": "Complete trading pipeline with risk management, Kelly sizing, and vault logging",
+  "nodes": [
+    {
+      "parameters": {
+        "conditions": {
+          "booleanCondition": {
+            "conditions": [
+              {
+                "condition": "notEmpty",
+                "value1": "{{ $json.signal.direction }}",
+                "value2": ""
+              }
+            ],
+            "combinator": "and"
+          }
+        }
+      },
+      "id": "Check Input",
+      "name": "IF: Signal exists",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [100, 100],
+      "continueOnFail": false,
+      "onError": "stopWorkflow"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Load risk management system\nconst { ExecuteTradeOrchestrator } = require('./modules/n8n-risk-management-system.js');\n\n// Get inputs from workflow\nconst signal = $input.first().json.signal;\nconst riskEngineData = $input.first().json.riskEngineData;\nconst marketData = $input.first().json.marketData;\nconst accountData = $input.first().json.accountData;\n\n// Initialize orchestrator with account configuration\nconst orchestrator = new ExecuteTradeOrchestrator({\n  accountData: accountData,\n  riskConfig: {\n    confidenceThreshold: 0.55,\n    dailyLossLimit: -0.02,        // -2% of account\n    maxConsecutiveLosses: 3,\n    minMarginLevel: 2.0,\n    maxDrawdown: -0.15,           // -15% max\n    maxLeverage: 2.0\n  },\n  kellyConfig: {\n    kellyFraction: 0.25,          // 1/4 Kelly for safety\n    minPositionSize: 0.001,       // 0.1%\n    maxPositionSize: 0.01         // 1.0%\n  },\n  circuitBreakerConfig: {\n    dailyLossLimit: -0.02,\n    maxConsecutiveLosses: 3,\n    drawdownLimit: -0.15,\n    hourlyDrawdownLimit: -0.05\n  },\n  stopTpConfig: {\n    slMultiplier: 2.0,            // 2× ATR for stop\n    tpMultiplier: 1.5             // 1.5× ATR reward ratio\n  },\n  marginConfig: {\n    minMarginLevel: 2.0\n  },\n  orderValidatorConfig: {\n    minOrderSize: 10,             // Min 10 USDT\n    maxOrderSize: 50000,          // Max 50k USDT\n    priceDeviation: 0.02          // 2% from market\n  }\n});\n\n// Execute complete risk pipeline\nconst executionPlan = await orchestrator.executeTradeWithRiskManagement(\n  signal,\n  riskEngineData,\n  marketData,\n  accountData\n);\n\n// Return execution result\nreturn {\n  status: executionPlan.result,\n  timestamp: executionPlan.timestamp,\n  stage: executionPlan.stage,\n  execution_plan: executionPlan,\n  \n  // For next nodes\n  can_execute: executionPlan.result === 'SUCCESS',\n  order: executionPlan.details.order,\n  kraken_order: executionPlan.details.krakenOrder,\n  trade_log: executionPlan.details.tradeLog,\n  validation: executionPlan.details.validation,\n  kelly_calculation: executionPlan.details.kellySize,\n  stop_tp: executionPlan.details.stopTp,\n  margin_check: executionPlan.details.marginHealth,\n  \n  // Error tracking\n  failure_reason: executionPlan.result !== 'SUCCESS' ? \n    (executionPlan.details.validation?.reason || \n     executionPlan.details.haltStatus?.reason || \n     executionPlan.details.error?.message || \n     'Unknown error') : null\n};"
+      },
+      "id": "Risk Management System",
+      "name": "CODE: Risk Management Pipeline",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [300, 100],
+      "continueOnFail": false,
+      "onError": "stopWorkflow"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "booleanCondition": {
+            "conditions": [
+              {
+                "condition": "equals",
+                "value1": "{{ $json.can_execute }}",
+                "value2": true
+              }
+            ],
+            "combinator": "and"
+          }
+        }
+      },
+      "id": "IF: Risk Checks Passed",
+      "name": "IF: Risk checks passed",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [500, 100]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "url": "https://api.kraken.com/0/private/AddOrder",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "krakenApi",
+        "headers": {
+          "parameters": [
+            {
+              "name": "API-Sign",
+              "value": "{{ $env.KRAKEN_API_SIGN }}"
+            }
+          ]
+        },
+        "requestBody": "json",
+        "jsonBody": {
+          "pair": "{{ $json.kraken_order.pair }}",
+          "type": "{{ $json.kraken_order.type }}",\n          \"ordertype\": \"{{ $json.kraken_order.ordertype }}\",\n          \"volume\": \"{{ $json.kraken_order.volume }}\",\n          \"price\": \"{{ $json.kraken_order.price }}\",\n          \"stopprice\": \"{{ $json.kraken_order.stopprice }}\",\n          \"userref\": \"{{ $json.kraken_order.userref }}\"\n        }\n      },\n      "id": \"Submit to Kraken",\n      "name": "HTTP: Submit order to Kraken",\n      "type": "n8n-nodes-base.httpRequest",\n      "typeVersion": 4.1,\n      "position": [700, 50],\n      "continueOnFail": false,\n      "onError": "stopWorkflow",\n      "credentials": {\n        "krakenApi": {\n          "id": "{{ $env.KRAKEN_CRED_ID }}",\n          "name": "Kraken API\"\n        }\n      }\n    },\n    {\n      \"parameters\": {\n        \"jsCode\": \"// Extract order ID from Kraken response\\nconst krakenResponse = $input.first().json;\\nconst tradeLog = $input.first().json.trade_log;\\n\\nif (!krakenResponse.result || !krakenResponse.result.txid) {\\n  return {\\n    success: false,\\n    error: 'No order ID from Kraken',\\n    response: krakenResponse\\n  };\\n}\\n\\nconst orderId = krakenResponse.result.txid[0];\\n\\n// Enrich trade log with Kraken order ID\\ntradeLog.kraken_order_id = orderId;\\ntradeLog.kraken_timestamp = new Date().toISOString();\\ntradeLog.execution_status = 'SUBMITTED';\\n\\nreturn {\\n  success: true,\\n  order_id: orderId,\\n  trade_log: tradeLog,\\n  kraken_response: krakenResponse\\n};\"\n      },\n      \"id\": \"Extract Order ID\",\n      \"name\": \"CODE: Extract Kraken order ID\",\n      \"type\": \"n8n-nodes-base.code\",\n      \"typeVersion\": 2,\n      \"position\": [900, 50]\n    },\n    {\n      \"parameters\": {\n        \"conditions\": {\n          \"booleanCondition\": {\n            \"conditions\": [\n              {\n                \"condition\": \"equals\",\n                \"value1\": \"{{ $json.success }}\",\n                \"value2\": true\n              }\n            ],\n            \"combinator\": \"and\"\n          }\n        }\n      },\n      \"id\": \"IF: Kraken Success\",\n      \"name\": \"IF: Kraken submission successful\",\n      \"type\": \"n8n-nodes-base.if\",\n      \"typeVersion\": 1,\n      \"position\": [1100, 50]\n    },\n    {\n      \"parameters\": {\n        \"url\": \"http://obsidian-vault.railway.internal:22360/api/v1/documents\",\n        \"httpMethod\": \"POST\",\n        \"headers\": {\n          \"parameters\": [\n            {\n              \"name\": \"Authorization\",\n              \"value\": \"Bearer {{ $env.OBSIDIAN_VAULT_TOKEN }}\"\n            },\n            {\n              \"name\": \"Content-Type\",\n              \"value\": \"application/json\"\n            }\n          ]\n        },\n        \"requestBody\": \"json\",\n        \"jsonBody\": {\n          \"path\": \"learnings/trades\",\n          \"filename\": \"{{ $json.trade_log.tradeId }}.md\",\n          \"content\": \"{{ $json.trade_log.markdown }}\"\n        }\n      },\n      \"id\": \"Log to Vault\",\n      \"name\": \"HTTP: Log trade to Obsidian vault\",\n      \"type\": \"n8n-nodes-base.httpRequest\",\n      \"typeVersion\": 4.1,\n      \"position\": [1300, 50]\n    },\n    {\n      \"parameters\": {\n        \"jsCode\": \"// Format trade failure response\\nconst executionPlan = $input.first().json.execution_plan;\\n\\nreturn {\\n  status: 'FAILED',\\n  reason: $input.first().json.failure_reason,\\n  stage: executionPlan.stage,\\n  details: {\n    validation_checks: executionPlan.details.validation?.checks,\\n    halt_status: executionPlan.details.haltStatus,\\n    error: executionPlan.details.error\\n  },\\n  timestamp: new Date().toISOString()\\n};\"\n      },\n      \"id\": \"Handle Validation Failure\",\n      \"name\": \"CODE: Format validation failure\",\n      \"type\": \"n8n-nodes-base.code\",\n      \"typeVersion\": 2,\n      \"position\": [700, 200]\n    },\n    {\n      \"parameters\": {\n        \"textInput\": \"{{ json.stringify($json, null, 2) }}\"\n      },\n      \"id\": \"Log Success\",\n      \"name\": \"LOG: Trade executed successfully\",\n      \"type\": \"n8n-nodes-base.log\",\n      \"typeVersion\": 1,\n      \"position\": [1500, 50]\n    },\n    {\n      \"parameters\": {\n        \"textInput\": \"{{ json.stringify($json, null, 2) }}\"\n      },\n      \"id\": \"Log Failure\",\n      \"name\": \"LOG: Trade validation failed\",\n      \"type\": \"n8n-nodes-base.log\",\n      \"typeVersion\": 1,\n      \"position\": [900, 200]\n    }\n  ],\n  \"connections\": {\n    \"Check Input\": {\n      \"main\": [\n        [\n          {\n            \"node\": \"Risk Management System\",\n            \"type\": \"main\",\n            \"index\": 0\n          }\n        ],\n        [\n          {\n            \"node\": \"Log Failure\",\n            \"type\": \"main\",\n            \"index\": 0\n          }\n        ]\n      ]\n    },\n    \"Risk Management System\": {\n      \"main\": [\n        [\n          {\n            \"node\": \"IF: Risk Checks Passed\",\n            \"type\": \"main\",\n            \"index\": 0\n          }\n        ]\n      ]\n    },\n    \"IF: Risk Checks Passed\": {\n      \"main\": [\n        [\n          {\n            \"node\": \"Submit to Kraken\",\n            \"type\": \"main\",\n            \"index\": 0\n          }\n        ],\n        [\n          {\n            \"node\": \"Handle Validation Failure\",\n            \"type\": \"main\",\n            \"index\": 0\n          }\n        ]\n      ]\n    },\n    \"Submit to Kraken\": {\n      \"main\": [\n        [\n          {\n            \"node\": \"Extract Order ID\",\n            \"type\": \"main\",\n            \"index\": 0\n          }\n        ]\n      ]\n    },\n    \"Extract Order ID\": {\n      \"main\": [\n        [\n          {\n            \"node\": \"IF: Kraken Success\",\n            \"type\": \"main\",\n            \"index\": 0\n          }\n        ]\n      ]\n    },\n    \"IF: Kraken Success\": {\n      \"main\": [\n        [\n          {\n            \"node\": \"Log to Vault\",\n            \"type\": \"main\",\n            \"index\": 0\n          }\n        ],\n        [\n          {\n            \"node\": \"Log Failure\",\n            \"type\": \"main\",\n            \"index\": 0\n          }\n        ]\n      ]\n    },\n    \"Log to Vault\": {\n      \"main\": [\n        [\n          {\n            \"node\": \"Log Success\",\n            \"type\": \"main\",\n            \"index\": 0\n          }\n        ]\n      ]\n    },\n    \"Handle Validation Failure\": {\n      \"main\": [\n        [\n          {\n            \"node\": \"Log Failure\",\n            \"type\": \"main\",\n            \"index\": 0\n          }\n        ]\n      ]\n    }\n  },\n  \"settings\": {\n    \"executionOrder\": \"v1\",\n    \"saveDataErrorExecution\": \"all\",\n    \"saveDataSuccessExecution\": \"all\",\n    \"timezone\": \"UTC\",\n    \"executionTimeout\": 3600\n  },\n  \"staticData\": {\n    \"node\": {\n      \"executeOnce\": false\n    }\n  }\n}

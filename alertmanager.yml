@@ -1,0 +1,196 @@
+global:
+  resolve_timeout: 5m
+  # Slack webhook (optional)
+  # slack_api_url: 'YOUR_SLACK_WEBHOOK_URL'
+
+# Template files
+templates:
+  - '/etc/alertmanager/templates/*.tmpl'
+
+# Define routes
+route:
+  # Default receiver
+  receiver: 'null'
+
+  # Group by alert properties
+  group_by: ['alertname', 'metric', 'severity']
+
+  # How long to wait before sending initial notification
+  group_wait: 10s
+
+  # How long to wait before sending follow-up notification
+  group_interval: 10m
+
+  # How long to wait before resending if no activity
+  repeat_interval: 4h
+
+  # Sub-routes for specific alert types
+  routes:
+    # Critical trading alerts -> Telegram (immediate)
+    - match:
+        severity: critical
+      receiver: 'telegram-critical'
+      continue: true
+      group_wait: 1s
+      repeat_interval: 30m
+
+    # Trading warnings -> Telegram (batched)
+    - match:
+        severity: warning
+      receiver: 'telegram-warning'
+      group_wait: 5m
+      repeat_interval: 2h
+
+    # Win rate alerts -> Telegram (specific receiver)
+    - match:
+        metric: win_rate
+      receiver: 'telegram-winrate'
+      continue: true
+      group_wait: 2m
+      repeat_interval: 1h
+
+    # Margin level alerts -> Telegram (immediate)
+    - match:
+        metric: margin_level
+      receiver: 'telegram-margin'
+      continue: true
+      group_wait: 1s
+      repeat_interval: 15m
+
+    # API/System alerts -> Telegram (warning level)
+    - match_re:
+        metric: 'api_latency|api_error_rate|system_health'
+      receiver: 'telegram-api'
+      group_wait: 5m
+      repeat_interval: 1h
+
+    # Info level alerts -> Email (less frequent)
+    - match:
+        severity: info
+      receiver: 'email-summary'
+      group_wait: 30m
+      repeat_interval: 8h
+
+# Receivers define how alerts are sent
+receivers:
+  # Null receiver (suppresses alerts)
+  - name: 'null'
+
+  # Telegram - Critical alerts (immediate)
+  - name: 'telegram-critical'
+    telegram_configs:
+      - bot_token: '${TELEGRAM_BOT_TOKEN}'
+        chat_id: '${TELEGRAM_CHAT_ID}'
+        api_url: 'https://api.telegram.org'
+        parse_mode: 'HTML'
+        message: |
+          🚨 <b>CRITICAL ALERT</b>
+          Metric: <b>{{ .GroupLabels.metric }}</b>
+          Severity: <b>{{ .CommonLabels.severity }}</b>
+
+          {{ range .Alerts.Firing }}
+          <b>{{ .Labels.alertname }}</b>
+          {{ .Annotations.description }}
+          Action: {{ .Annotations.action }}
+          {{ end }}
+
+  # Telegram - Win rate alerts
+  - name: 'telegram-winrate'
+    telegram_configs:
+      - bot_token: '${TELEGRAM_BOT_TOKEN}'
+        chat_id: '${TELEGRAM_CHAT_ID}'
+        parse_mode: 'HTML'
+        message: |
+          📊 <b>WIN RATE ALERT</b>
+          {{ range .Alerts.Firing }}
+          {{ .Annotations.description }}
+          Action: {{ .Annotations.action }}
+          {{ end }}
+
+  # Telegram - Margin level alerts
+  - name: 'telegram-margin'
+    telegram_configs:
+      - bot_token: '${TELEGRAM_BOT_TOKEN}'
+        chat_id: '${TELEGRAM_CHAT_ID}'
+        parse_mode: 'HTML'
+        message: |
+          ⚠️ <b>MARGIN ALERT</b>
+          {{ range .Alerts.Firing }}
+          {{ .Annotations.description }}
+          <b>Action:</b> {{ .Annotations.action }}
+          {{ end }}
+
+  # Telegram - API/System alerts
+  - name: 'telegram-api'
+    telegram_configs:
+      - bot_token: '${TELEGRAM_BOT_TOKEN}'
+        chat_id: '${TELEGRAM_CHAT_ID}'
+        parse_mode: 'HTML'
+        message: |
+          🔍 <b>API/SYSTEM ALERT</b>
+          {{ range .Alerts.Firing }}
+          {{ .Annotations.summary }}
+          {{ .Annotations.description }}
+          {{ end }}
+
+  # Telegram - Warning alerts
+  - name: 'telegram-warning'
+    telegram_configs:
+      - bot_token: '${TELEGRAM_BOT_TOKEN}'
+        chat_id: '${TELEGRAM_CHAT_ID}'
+        parse_mode: 'HTML'
+        message: |
+          🟡 <b>WARNING</b>
+          {{ range .Alerts.Firing }}
+          {{ .Annotations.summary }}
+          {{ .Annotations.description }}
+          {{ end }}
+
+  # Email - Summary report
+  - name: 'email-summary'
+    email_configs:
+      - to: 'gelson_m@hotmail.com'
+        from: 'alerts@trading.local'
+        smarthost: '${SMTP_SERVER}:${SMTP_PORT}'
+        auth_username: '${SMTP_USERNAME}'
+        auth_password: '${SMTP_PASSWORD}'
+        headers:
+          Subject: '[Trading] Alert Summary'
+        html: |
+          <html>
+          <body>
+          <h2>Trading System Alert Summary</h2>
+          <p>Time: {{ .GroupLabels.alertname }}</p>
+          {{ range .Alerts.Firing }}
+          <p>
+            <b>{{ .Labels.alertname }}</b><br>
+            {{ .Annotations.description }}<br>
+            Action: {{ .Annotations.action }}
+          </p>
+          {{ end }}
+          </body>
+          </html>
+
+# Inhibition rules (suppress certain alerts under conditions)
+inhibit_rules:
+  # Don't alert on warning if critical already triggered
+  - source_match:
+      severity: 'critical'
+    target_match:
+      severity: 'warning'
+    equal: ['metric', 'alertname']
+
+  # Don't alert on info if warning/critical triggered
+  - source_match_re:
+      severity: 'warning|critical'
+    target_match:
+      severity: 'info'
+    equal: ['metric']
+
+  # Suppress margin warning if critical is already firing
+  - source_match:
+      metric: 'margin_level'
+      severity: 'critical'
+    target_match:
+      metric: 'margin_level'
+      severity: 'warning'

@@ -1,0 +1,32 @@
+# Ruflo - Enterprise AI Agent Orchestration
+# Deploy to Railway for cloud-based task delegation
+
+FROM node:20-alpine
+
+WORKDIR /app
+
+# Install system dependencies
+RUN apk add --no-cache \
+    git \
+    curl \
+    bash \
+    python3 \
+    make \
+    g++
+
+# Clone Ruflo repository
+RUN git clone --depth 1 https://github.com/ruvnet/ruflo.git . || \
+    git clone https://github.com/ruvnet/claude-flow.git .
+
+# Install npm dependencies
+RUN npm install --production
+
+# Expose ports
+EXPOSE 3000 9090
+
+# Health check
+HEALTHCHECK --interval=30s --timeout=10s --start-period=40s --retries=3 \
+  CMD curl -f http://localhost:3000/api/health || exit 1
+
+# Start Ruflo
+CMD ["npm", "start"]

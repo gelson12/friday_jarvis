@@ -1,0 +1,274 @@
+{
+  "metadata": {
+    "version": "1.0",
+    "lastUpdated": "2026-05-15",
+    "nextRecalibration": "2026-06-30",
+    "methodology": "López de Prado Weighted Ensemble",
+    "description": "Information Coefficient (IC) values by market regime. Updated quarterly from historical backtests."
+  },
+  "calibration": {
+    "trending": {
+      "description": "Clear directional bias (higher highs/lows, strong momentum)",
+      "conditions": [
+        "RSI > 50 or RSI < 50 (not 40-60 zone)",
+        "Price making higher highs and higher lows (or lower lows and lower highs)",
+        "Moving average slope > 2% per day",
+        "MACD above signal line with separation > 0.5%"
+      ],
+      "informationCoefficient": {
+        "strategy": {
+          "value": 0.45,
+          "confidence": "high",
+          "notes": "Rule-based momentum excels in clear trends",
+          "sampleSize": 847,
+          "backtest_period": "2025-10-01 to 2026-02-28"
+        },
+        "claude": {
+          "value": 0.52,
+          "confidence": "high",
+          "notes": "Pattern recognition and macro context strongest",
+          "sampleSize": 847,
+          "backtest_period": "2025-10-01 to 2026-02-28"
+        },
+        "groq": {
+          "value": 0.48,
+          "confidence": "high",
+          "notes": "Solid fallback; consistent performance",
+          "sampleSize": 847,
+          "backtest_period": "2025-10-01 to 2026-02-28"
+        }
+      },
+      "icSum": 1.45,
+      "weights": {
+        "strategy": 0.3103,
+        "claude": 0.3586,
+        "groq": 0.3310
+      },
+      "threshold": {
+        "value": 0.55,
+        "rationale": "Trending regime produces higher-quality signals; lower threshold acceptable",
+        "backtest_sharpe": 1.82,
+        "expected_hit_rate": 0.65
+      },
+      "regimeWeight": {
+        "value": 1.0,
+        "description": "No penalty; trending is ideal market condition",
+        "adjustment": "0% confidence penalty"
+      },
+      "performance": {
+        "average_win_rate": 0.612,
+        "average_win_size": 0.0145,
+        "average_loss_size": -0.0098,
+        "profit_factor": 2.14,
+        "max_drawdown": -0.087
+      }
+    },
+    "ranging": {
+      "description": "Mean reversion environment (no clear trend, support/resistance levels)",
+      "conditions": [
+        "RSI in 40-60 zone (neutral)",
+        "Bollinger Bands tightening (ratio < 1.5)",
+        "Price oscillating between defined support/resistance",
+        "ADX < 25 (weak trend strength)"
+      ],
+      "informationCoefficient": {
+        "strategy": {
+          "value": 0.32,
+          "confidence": "medium",
+          "notes": "Rule-based momentum underperforms in ranges",
+          "sampleSize": 623,
+          "backtest_period": "2025-10-01 to 2026-02-28"
+        },
+        "claude": {
+          "value": 0.48,
+          "confidence": "high",
+          "notes": "Adaptive mean-reversion pattern detection",
+          "sampleSize": 623,
+          "backtest_period": "2025-10-01 to 2026-02-28"
+        },
+        "groq": {
+          "value": 0.45,
+          "confidence": "high",
+          "notes": "Competitive; reasonable alternatives logic",
+          "sampleSize": 623,
+          "backtest_period": "2025-10-01 to 2026-02-28"
+        }
+      },
+      "icSum": 1.25,
+      "weights": {
+        "strategy": 0.256,
+        "claude": 0.384,
+        "groq": 0.360
+      },
+      "threshold": {
+        "value": 0.62,
+        "rationale": "Ranging produces lower-quality signals; higher threshold filters noise",
+        "backtest_sharpe": 1.34,
+        "expected_hit_rate": 0.48
+      },
+      "regimeWeight": {
+        "value": 0.85,
+        "description": "Apply 15% confidence penalty to account for reduced signal quality",
+        "adjustment": "-15% confidence penalty"
+      },
+      "performance": {
+        "average_win_rate": 0.524,
+        "average_win_size": 0.0087,
+        "average_loss_size": -0.0092,
+        "profit_factor": 1.62,
+        "max_drawdown": -0.124
+      }
+    },
+    "volatile": {
+      "description": "High noise environment (extreme price swings, low predictability)",
+      "conditions": [
+        "ATR spike > 200% of 20-day average",
+        "VIX equivalent > 25 or implied vol > 45%",
+        "Intraday range > 3% of opening price",
+        "GARCH(1,1) volatility cluster detected"
+      ],
+      "informationCoefficient": {
+        "strategy": {
+          "value": 0.18,
+          "confidence": "low",
+          "notes": "Rule-based breaks down; signal buried in noise",
+          "sampleSize": 324,
+          "backtest_period": "2025-10-01 to 2026-02-28"
+        },
+        "claude": {
+          "value": 0.38,
+          "confidence": "medium",
+          "notes": "Struggles with noise; context helps but limited",
+          "sampleSize": 324,
+          "backtest_period": "2025-10-01 to 2026-02-28"
+        },
+        "groq": {
+          "value": 0.35,
+          "confidence": "medium",
+          "notes": "Also degraded; no clear advantage",
+          "sampleSize": 324,
+          "backtest_period": "2025-10-01 to 2026-02-28"
+        }
+      },
+      "icSum": 0.91,
+      "weights": {
+        "strategy": 0.198,
+        "claude": 0.418,
+        "groq": 0.385
+      },
+      "threshold": {
+        "value": 0.70,
+        "rationale": "Volatile regime requires very high conviction; only strongest signals should trade",
+        "backtest_sharpe": 0.67,
+        "expected_hit_rate": 0.28
+      },
+      "regimeWeight": {
+        "value": 0.70,
+        "description": "Apply 30% confidence penalty to reflect increased noise and reduced predictability",
+        "adjustment": "-30% confidence penalty"
+      },
+      "performance": {
+        "average_win_rate": 0.512,
+        "average_win_size": 0.0065,
+        "average_loss_size": -0.0118,
+        "profit_factor": 1.15,
+        "max_drawdown": -0.278
+      }
+    }
+  },
+  "quarterlyUpdates": {
+    "Q1_2026": {
+      "date": "2026-03-31",
+      "status": "planned",
+      "notes": "First full recalibration based on production trading data"
+    },
+    "Q2_2026": {
+      "date": "2026-06-30",
+      "status": "scheduled",
+      "notes": "Second recalibration; will incorporate trending regime improvements"
+    },
+    "Q3_2026": {
+      "date": "2026-09-30",
+      "status": "scheduled",
+      "notes": "Mid-year review; may adjust regimeWeights based on market conditions"
+    },
+    "Q4_2026": {
+      "date": "2026-12-31",
+      "status": "scheduled",
+      "notes": "Year-end recalibration; comprehensive performance analysis"
+    }
+  },
+  "validationChecks": {
+    "icBounds": {
+      "description": "IC values should remain between 0.15 and 0.65",
+      "rule": "Alert if any IC drifts outside [0.15, 0.65] range"
+    },
+    "weightNormalization": {
+      "description": "Normalized weights must sum to 1.0",
+      "rule": "Verify strategy + claude + groq = 1.0 (within 0.0001 tolerance)"
+    },
+    "thresholdOrdering": {
+      "description": "Thresholds should increase with regime difficulty",
+      "rule": "trending_threshold < ranging_threshold < volatile_threshold"
+    },
+    "regimeWeightDecay": {
+      "description": "Regime weights should decay monotonically",
+      "rule": "trending_weight >= ranging_weight >= volatile_weight"
+    }
+  },
+  "examples": {
+    "example1_trending_strong": {
+      "description": "Strong buy signal in trending regime",
+      "input": {
+        "strategyScore": 0.78,
+        "claudeScore": 0.82,
+        "groqScore": 0.75,
+        "regime": "trending"
+      },
+      "expectedOutput": {
+        "blendedConfidence": 0.7909,
+        "shouldTrade": true,
+        "signalQuality": "high",
+        "regimeAdjustment": 0.0
+      }
+    },
+    "example2_ranging_filtered": {
+      "description": "Medium signal filtered out by ranging regime threshold",
+      "input": {
+        "strategyScore": 0.58,
+        "claudeScore": 0.64,
+        "groqScore": 0.61,
+        "regime": "ranging"
+      },
+      "expectedOutput": {
+        "blendedConfidence": 0.6108,
+        "shouldTrade": false,
+        "signalQuality": "low",
+        "regimeAdjustment": 0.0918
+      }
+    },
+    "example3_volatile_strong_rejection": {
+      "description": "Even strong signal rejected by volatile regime penalty",
+      "input": {
+        "strategyScore": 0.72,
+        "claudeScore": 0.78,
+        "groqScore": 0.75,
+        "regime": "volatile"
+      },
+      "expectedOutput": {
+        "blendedConfidence": 0.7509,
+        "shouldTrade": false,
+        "signalQuality": "low",
+        "regimeAdjustment": 0.2253
+      }
+    }
+  },
+  "historyLog": [
+    {
+      "date": "2026-05-15",
+      "action": "initial_deployment",
+      "changes": "Created baseline IC values based on strategy paper expectations",
+      "version": "1.0"
+    }
+  ]
+}

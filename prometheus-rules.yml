@@ -1,0 +1,180 @@
+groups:
+  - name: crypto_trading_alerts
+    interval: 5m
+    rules:
+      # Win Rate Alerts
+      - alert: CryptoTradingWinRateCritical
+        expr: crypto_win_rate{window="50"} < 0.45
+        for: 1m
+        labels:
+          severity: critical
+          metric: win_rate
+        annotations:
+          summary: "Win rate critically low"
+          description: "Win rate (50-trade) is {{ $value | humanizePercentage }} (threshold: 45%)"
+          action: "Review signal weights immediately"
+
+      - alert: CryptoTradingWinRateWarning
+        expr: crypto_win_rate{window="50"} < 0.48 and crypto_win_rate{window="50"} >= 0.45
+        for: 5m
+        labels:
+          severity: warning
+          metric: win_rate
+        annotations:
+          summary: "Win rate declining"
+          description: "Win rate (50-trade) is {{ $value | humanizePercentage }} (threshold: 48%)"
+          action: "Monitor signal quality"
+
+      # Margin Level Alerts
+      - alert: CryptoTradingMarginCritical
+        expr: crypto_margin_level < 2.0
+        for: 1m
+        labels:
+          severity: critical
+          metric: margin_level
+        annotations:
+          summary: "Margin level critically low"
+          description: "Current margin level is {{ $value }} (threshold: 2.0)"
+          action: "Reduce leverage immediately to prevent liquidation"
+
+      - alert: CryptoTradingMarginWarning
+        expr: crypto_margin_level < 2.5 and crypto_margin_level >= 2.0
+        for: 5m
+        labels:
+          severity: warning
+          metric: margin_level
+        annotations:
+          summary: "Margin level warning"
+          description: "Current margin level is {{ $value }} (threshold: 2.5)"
+          action: "Monitor margin closely, consider reducing position size"
+
+      # Daily P&L Alerts
+      - alert: CryptoTradingDailyLossCritical
+        expr: crypto_daily_pnl_usd < -1000
+        for: 5m
+        labels:
+          severity: critical
+          metric: daily_pnl
+        annotations:
+          summary: "Daily loss exceeds 2% threshold"
+          description: "Daily P&L is {{ $value | humanize }} (threshold: -$1000)"
+          action: "HALT all trading immediately"
+
+      - alert: CryptoTradingDailyLossWarning
+        expr: crypto_daily_pnl_usd < -750 and crypto_daily_pnl_usd >= -1000
+        for: 10m
+        labels:
+          severity: warning
+          metric: daily_pnl
+        annotations:
+          summary: "Daily loss approaching limit"
+          description: "Daily P&L is {{ $value | humanize }} (threshold: -$750)"
+          action: "Reduce position size and monitor closely"
+
+      # Expectancy Alerts
+      - alert: CryptoTradingExpectancyNegative
+        expr: crypto_expectancy_per_trade < 0
+        for: 5m
+        labels:
+          severity: warning
+          metric: expectancy
+        annotations:
+          summary: "Negative expectancy"
+          description: "Expected value per trade is {{ $value | humanize }} (should be positive)"
+          action: "Review signal model and trading logic"
+
+      # Sharpe Ratio Alerts
+      - alert: CryptoTradingSharpeRatioLow
+        expr: crypto_sharpe_ratio < 0.5
+        for: 10m
+        labels:
+          severity: warning
+          metric: sharpe_ratio
+        annotations:
+          summary: "Sharpe ratio below 0.5"
+          description: "Current Sharpe ratio is {{ $value }} (good target: >1.0)"
+          action: "Improve risk management or signal quality"
+
+      # Consecutive Losses
+      - alert: CryptoTradingConsecutiveLosses
+        expr: crypto_consecutive_losses > 8
+        for: 1m
+        labels:
+          severity: warning
+          metric: consecutive_losses
+        annotations:
+          summary: "High consecutive losses"
+          description: "Current streak: {{ $value }} consecutive losing trades"
+          action: "Review market regime and pause high-risk signals"
+
+      # API Error Rate
+      - alert: CryptoTradingAPIErrorRate
+        expr: increase(crypto_api_error_count[5m]) / increase(crypto_api_request_count[5m]) > 0.05
+        for: 5m
+        labels:
+          severity: critical
+          metric: api_error_rate
+        annotations:
+          summary: "API error rate exceeds 5%"
+          description: "Error rate is {{ $value | humanizePercentage }}"
+          action: "Check provider status and switch to fallback"
+
+      # API Latency
+      - alert: CryptoTradingAPILatencyHigh
+        expr: crypto_api_latency_ms{provider="anthropic"} > 5000
+        for: 5m
+        labels:
+          severity: warning
+          metric: api_latency
+        annotations:
+          summary: "API latency critical"
+          description: "Anthropic API latency is {{ $value }}ms"
+          action: "Monitor API health, consider fallback to Groq"
+
+      # Trade Count (no activity)
+      - alert: CryptoTradingNoTradesExecuted
+        expr: increase(crypto_trade_count_total[1h]) == 0
+        for: 30m
+        labels:
+          severity: info
+          metric: trade_count
+        annotations:
+          summary: "No trades executed in last hour"
+          description: "No new trades in the past hour"
+          action: "Check if market conditions warrant signal generation"
+
+      # IC Degradation
+      - alert: CryptoTradingICDegradation
+        expr: (crypto_ic_current - crypto_ic_previous) / crypto_ic_previous < -0.20
+        for: 5m
+        labels:
+          severity: critical
+          metric: ic_degradation
+        annotations:
+          summary: "Signal quality degraded by >20%"
+          description: "IC degradation: {{ $value | humanizePercentage }}"
+          action: "Retrain signal model immediately"
+
+      # Uptime/Availability
+      - alert: CryptoTradingSystemDown
+        expr: up{job="trading"} == 0
+        for: 5m
+        labels:
+          severity: critical
+          metric: system_health
+        annotations:
+          summary: "Trading system down"
+          description: "Trading monitoring system is unavailable"
+          action: "Check n8n workflows and infrastructure"
+
+      # Drawdown Warning
+      - alert: CryptoTradingDrawdownWarning
+        expr: crypto_drawdown_pct > 10
+        for: 10m
+        labels:
+          severity: warning
+          metric: drawdown
+        annotations:
+          summary: "Drawdown exceeds 10%"
+          description: "Current drawdown: {{ $value }}%"
+          action: "Review risk management and position sizing"
