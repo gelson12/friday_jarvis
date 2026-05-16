@@ -1,0 +1,135 @@
+{
+  "name": "PHASE 0 — Kraken Account Audit",
+  "nodes": [
+    {
+      "parameters": {},
+      "name": "Start",
+      "type": "n8n-nodes-base.start",
+      "typeVersion": 1,
+      "position": [50, 50]
+    },
+    {
+      "parameters": {
+        "url": "https://api.kraken.com/0/private/Balance",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "krakenApi",
+        "method": "POST",
+        "options": {}
+      },
+      "name": "Fetch All Balances",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [250, 50]
+    },
+    {
+      "parameters": {
+        "url": "https://api.kraken.com/0/private/Ledger",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "krakenApi",
+        "method": "POST",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "asset",
+              "value": "XXBT"
+            },
+            {
+              "name": "type",
+              "value": "withdrawal"
+            },
+            {
+              "name": "start",
+              "value": "={{ $now.subtract(90, 'days').unix() }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "name": "Fetch BTC Withdrawals (Last 90d)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [250, 150]
+    },
+    {
+      "parameters": {
+        "url": "https://api.kraken.com/0/private/Ledger",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "krakenApi",
+        "method": "POST",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "asset",
+              "value": "XXBT"
+            },
+            {
+              "name": "type",
+              "value": "deposit"
+            },
+            {
+              "name": "start",
+              "value": "={{ $now.subtract(90, 'days').unix() }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "name": "Fetch BTC Deposits (Last 90d)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [250, 250]
+    },
+    {
+      "parameters": {
+        "url": "https://api.kraken.com/0/private/OpenOrders",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "krakenApi",
+        "method": "POST",
+        "options": {}
+      },
+      "name": "Fetch Open Orders",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [250, 350]
+    },
+    {
+      "parameters": {
+        "url": "https://api.kraken.com/0/private/TradeBalance",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "krakenApi",
+        "method": "POST",
+        "options": {}
+      },
+      "name": "Fetch Trade Balance",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [250, 450]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Parse all audit results\nconst balances = $input.item(0).json.result || {};\nconst withdrawals = $input.item(1).json.result || {};\nconst deposits = $input.item(2).json.result || {};\nconst openOrders = $input.item(3).json.result?.open || {};\nconst tradeBalance = $input.item(4).json.result || {};\n\nconst btcBalance = parseFloat(balances.XXBT || 0);\nconst usdBalance = parseFloat(balances.ZUSD || 0);\nconst gbpBalance = parseFloat(balances.ZGBP || 0);\n\nconst totalWithdrawn = Object.values(withdrawals)\n  .reduce((sum, entry) => sum + parseFloat(entry.amount || 0), 0);\n\nconst totalDeposited = Object.values(deposits)\n  .reduce((sum, entry) => sum + parseFloat(entry.amount || 0), 0);\n\nreturn [{\n  json: {\n    current_balances: {\n      btc: btcBalance,\n      usd: usdBalance,\n      gbp: gbpBalance,\n      all_assets: Object.keys(balances).filter(k => parseFloat(balances[k]) > 0)\n    },\n    last_90_days: {\n      btc_withdrawn: totalWithdrawn,\n      btc_deposited: totalDeposited,\n      withdrawal_count: Object.keys(withdrawals).length,\n      deposit_count: Object.keys(deposits).length,\n      withdrawals: withdrawals,\n      deposits: deposits\n    },\n    open_orders: {\n      count: Object.keys(openOrders).length,\n      orders: openOrders\n    },\n    trade_balance: {\n      equivalent_btc: tradeBalance.eb,\n      trade_balance: tradeBalance.tb,\n      margin_ratio: tradeBalance.m,\n      unrealized_pnl: tradeBalance.upl\n    },\n    audit_timestamp: new Date().toISOString(),\n    findings: [\n      btcBalance === 0 ? '⚠️  BTC balance is ZERO' : `✓ BTC balance: ${btcBalance}`,\n      usdBalance === 0 ? '⚠️  USD balance is ZERO' : `✓ USD balance: ${usdBalance}`,\n      totalWithdrawn > 0 ? `⚠️  ${totalWithdrawn} BTC withdrawn in last 90d` : '✓ No withdrawals in last 90d',\n      Object.keys(openOrders).length > 0 ? `⚠️  ${Object.keys(openOrders).length} open orders` : '✓ No open orders',\n      parseFloat(tradeBalance.m || 0) > 1 ? `⚠️  Using margin/leverage (ratio: ${tradeBalance.m})` : '✓ No leverage'\n    ]\n  }\n}];"
+      },
+      "name": "Parse Audit Results",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [550, 200]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Format for readable output\nconst data = $input.all()[0].json;\n\nconst report = `\n╔════════════════════════════════════════════════════════════╗\n║           KRAKEN ACCOUNT AUDIT — PHASE 0 REPORT             ║\n╚════════════════════════════════════════════════════════════╝\n\n[CURRENT BALANCES]\n  BTC:        ${data.current_balances.btc}\n  USD:        ${data.current_balances.usd}\n  GBP:        ${data.current_balances.gbp}\n  Assets:     ${data.current_balances.all_assets.join(', ')}\n\n[LAST 90 DAYS ACTIVITY]\n  BTC Withdrawn:   ${data.last_90_days.btc_withdrawn}\n  BTC Deposited:   ${data.last_90_days.btc_deposited}\n  Withdrawals:     ${data.last_90_days.withdrawal_count}\n  Deposits:        ${data.last_90_days.deposit_count}\n\n[OPEN ORDERS]\n  Count:           ${data.open_orders.count}\n\n[TRADE BALANCE]\n  Equivalent BTC:  ${data.trade_balance.equivalent_btc}\n  Trade Balance:   ${data.trade_balance.trade_balance}\n  Margin Ratio:    ${data.trade_balance.margin_ratio}\n  Unrealized P&L:  ${data.trade_balance.unrealized_pnl}\n\n[KEY FINDINGS]\n${data.findings.map(f => '  ' + f).join('\\n')}\n\n[TIMESTAMP]\n  ${data.audit_timestamp}\n`;\n\nreturn [{\n  json: {\n    report: report,\n    full_data: data\n  }\n}];"
+      },
+      "name": "Format Report",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [750, 200]
+    },
+    {
+      "parameters": {
+        "operation": "insert",
+        "schema": [\n          {\n            "column": "audit_timestamp",\n            "type": "string"\n          },\n          {\n            "column": "btc_balance",\n            "type": "number"\n          },\n          {\n            "column": "usd_balance",\n            "type": "number"\n          },\n          {\n            "column": "gbp_balance",\n            "type": "number"\n          },\n          {\n            "column": "btc_withdrawn_90d",\n            "type": "number"\n          },\n          {\n            "column": "btc_deposited_90d",\n            "type": "number"\n          },\n          {\n            "column": "open_orders_count",\n            "type": "number"\n          },\n          {\n            "column": "full_audit_json",\n            "type": "string"\n          }\n        ]\n      },\n      "name": "Save to Audit Log",\n      "type": "n8n-nodes-base.postgres",\n      "typeVersion": 2.3,
+      "position": [950, 200],
+      "credentials": {\n        "postgres": \"postgres_kraken_audit\"\n      }\n    },\n    {\n      "parameters": {\n        "content": "=The audit is complete. See the formatted report in the output below.",\n        "options": {}\n      },\n      "name": "Return Report",\n      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [1150, 200]\n    }\n  ],\n  "connections": {\n    "Start": {\n      "main": [\n        [\n          {\n            "node": "Fetch All Balances",\n            "type": "main",\n            "index": 0\n          },\n          {\n            "node": "Fetch BTC Withdrawals (Last 90d)",\n            "type": "main",\n            "index": 0\n          },\n          {\n            "node": "Fetch BTC Deposits (Last 90d)",\n            "type": "main",\n            "index": 0\n          },\n          {\n            "node": "Fetch Open Orders",\n            "type": "main",\n            "index": 0\n          },\n          {\n            "node": "Fetch Trade Balance",\n            "type": "main",\n            "index": 0\n          }\n        ]\n      ]\n    },\n    \"Fetch All Balances\": {\n      \"main\": [\n        [\n          {\n            \"node\": \"Parse Audit Results\",\n            \"type\": \"main\",\n            \"index\": 0\n          }\n        ]\n      ]\n    },\n    \"Fetch BTC Withdrawals (Last 90d)\": {\n      \"main\": [\n        [\n          {\n            \"node\": \"Parse Audit Results\",\n            \"type\": \"main\",\n            \"index\": 1\n          }\n        ]\n      ]\n    },\n    \"Fetch BTC Deposits (Last 90d)\": {\n      \"main\": [\n        [\n          {\n            \"node\": \"Parse Audit Results\",\n            \"type\": \"main\",\n            \"index\": 2\n          }\n        ]\n      ]\n    },\n    \"Fetch Open Orders\": {\n      \"main\": [\n        [\n          {\n            \"node\": \"Parse Audit Results\",\n            \"type\": \"main\",\n            \"index\": 3\n          }\n        ]\n      ]\n    },\n    \"Fetch Trade Balance\": {\n      \"main\": [\n        [\n          {\n            \"node\": \"Parse Audit Results\",\n            \"type\": \"main\",\n            \"index\": 4\n          }\n        ]\n      ]\n    },\n    \"Parse Audit Results\": {\n      \"main\": [\n        [\n          {\n            \"node\": \"Format Report\",\n            \"type\": \"main\",\n            \"index\": 0\n          }\n        ]\n      ]\n    },\n    \"Format Report\": {\n      \"main\": [\n        [\n          {\n            \"node\": \"Save to Audit Log\",\n            \"type\": \"main\",\n            \"index\": 0\n          }\n        ]\n      ]\n    },\n    \"Save to Audit Log\": {\n      \"main\": [\n        [\n          {\n            \"node\": \"Return Report\",\n            \"type\": \"main\",\n            \"index\": 0\n          }\n        ]\n      ]\n    }\n  }\n}
